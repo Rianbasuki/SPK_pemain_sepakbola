@@ -37,6 +37,22 @@ def calculate_ahp(matrix):
     
     return weights, lambda_max, ci, cr
 
+def interpret_saaty(val):
+    """Menerjemahkan nilai slider (-8 s.d. 8) menjadi kalimat skala Saaty."""
+    labels = {
+        1: "sama penting dengan",
+        2: "sedikit mendekati lebih penting dari",
+        3: "sedikit lebih penting dari",
+        4: "cukup lebih penting dari",
+        5: "lebih penting dari",
+        6: "antara lebih penting dan sangat lebih penting dari",
+        7: "sangat lebih penting dari",
+        8: "sangat mendekati mutlak lebih penting dari",
+        9: "mutlak lebih penting dari",
+    }
+    score = abs(val) + 1
+    return score, labels.get(score, "lebih penting dari")
+
 # Header Aplikasi
 st.title("⚽ Sistem Pendukung Keputusan: Pemilihan Pemain Sepak Bola")
 st.markdown("""
@@ -60,14 +76,14 @@ st.sidebar.info("""
 *(Gunakan slider: ke kanan = Kriteria A lebih penting, ke kiri = Kriteria B lebih penting)*
 """)
 
-# Inisialisasi matriks identitas
+# Inisialisasi matriks identitas & list keterangan dinamis
 pairwise_matrix = np.ones((n, n))
+pairwise_notes = []
 
 # Membangun input slider di sidebar untuk segitiga atas matriks
 for i in range(n):
     for j in range(i + 1, n):
         c1, c2 = criteria[i], criteria[j]
-        # Slider dari -8 sampai 8 (0 berarti 1:1)
         val = st.sidebar.slider(
             f"{c1} vs {c2}",
             min_value=-8,
@@ -77,17 +93,19 @@ for i in range(n):
             help=f"Geser ke kiri jika {c2} lebih penting, ke kanan jika {c1} lebih penting."
         )
         
+        score, desc = interpret_saaty(val)
         if val > 0:
-            score = val + 1
             pairwise_matrix[i, j] = score
             pairwise_matrix[j, i] = 1 / score
+            pairwise_notes.append(f"**{c1}** {desc} **{c2}** (Skala {score}:1)")
         elif val < 0:
-            score = abs(val) + 1
             pairwise_matrix[i, j] = 1 / score
             pairwise_matrix[j, i] = score
+            pairwise_notes.append(f"**{c2}** {desc} **{c1}** (Skala {score}:1)")
         else:
             pairwise_matrix[i, j] = 1.0
             pairwise_matrix[j, i] = 1.0
+            pairwise_notes.append(f"**{c1}** sama penting dengan **{c2}** (Skala 1:1)")
 
 # Kalkulasi AHP
 weights, lambda_max, ci, cr = calculate_ahp(pairwise_matrix)
@@ -136,6 +154,45 @@ with tab1:
             width = bar.get_width()
             ax.text(width + 0.5, bar.get_y() + bar.get_height()/2, f'{width:.1f}%', va='center')
         st.pyplot(fig)
+
+    # Bagian Keterangan Dinamis (Full Width di bawah col1 & col2)
+    st.divider()
+    st.subheader("💡 Keterangan & Interpretasi Otomatis")
+
+    # Ambil kriteria tertinggi dan terendah dari df_weights yang sudah terurut
+    top_crit = df_weights.iloc[0]["Kriteria"]
+    top_pct = df_weights.iloc[0]["Persentase (%)"]
+    low_crit = df_weights.iloc[-1]["Kriteria"]
+    low_pct = df_weights.iloc[-1]["Persentase (%)"]
+
+    # Pemetaan saran taktik berdasarkan kriteria paling dominan
+    tactical_map = {
+        "Speed": "Cocok untuk tim dengan gaya **serangan balik cepat (counter-attack)** dan transisi agresif.",
+        "Stamina": "Cocok untuk taktik **high pressing / gegenpressing** yang menuntut intensitas tinggi selama 90 menit.",
+        "Durability": "Prioritas untuk jadwal pertandingan padat agar **risiko cedera minim** dan skuad stabil.",
+        "Defense": "Cocok untuk sistem **pertahanan solid / low-block** yang mengutamakan keamanan lini belakang.",
+        "Passing": "Cocok untuk filosofi **penguasaan bola (possession / tiki-taka)** dan progresi bola rapi.",
+        "Finishing": "Berfokus pada **efektivitas gol** dan ketajaman penyelesaian akhir di kotak penalti."
+    }
+
+    if cr <= 0.10:
+        st.info(
+            f"**Prioritas Utama:** **{top_crit} ({top_pct:.2f}%)** menjadi faktor paling menentukan, "
+            f"sementara **{low_crit} ({low_pct:.2f}%)** memiliki pengaruh paling kecil.\n\n"
+            f"**Implikasi Taktik:** {tactical_map[top_crit]}\n\n"
+            f"**Status Logika:** Rasio konsistensi (**{cr:.4f}**) valid (≤ 0.10), artinya penilaian perbandingan Anda sudah logis dan selaras."
+        )
+    else:
+        st.warning(
+            f"**Perhatian Konsistensi:** Nilai CR saat ini **{cr:.4f}** (> 0.10). "
+            f"Meskipun **{top_crit} ({top_pct:.2f}%)** sementara berada di puncak, "
+            f"terdapat pertentangan logika antar slider perbandingan. Coba periksa kembali perbandingan pasangan di bawah ini agar lebih konsisten."
+        )
+
+    # Tampilkan detail verbal semua pasangan slider
+    with st.expander("Lihat Keterangan Lengkap Tiap Pasangan Fitur", expanded=False):
+        for note in pairwise_notes:
+            st.markdown(f"- {note}")
 
 with tab2:
     st.subheader("Input Data Skor Pemain (Skala 1 - 100)")
